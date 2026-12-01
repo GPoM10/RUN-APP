@@ -3365,7 +3365,7 @@ function renderPilares(){const B=document.getElementById('pilBox'); if(!B) retur
   let nL='n', nH='registrá tu peso en Nutrición para seguirlo', nX='';
   {const G=nutGoal(), Sk=nbSeries('kg'), kg=Sk.length?nbAvg('kg',Sk[Sk.length-1][0]):null;
     if(kg!=null){const l=Sk[Sk.length-1][0], b2=nbAvg('kg',l-14*DAY), wr=b2!=null&&Sk.filter(([d])=>d<=l-7*DAY).length?(kg-b2)/2:null, tg=+G.target||null;
-      if(G.obj==='baj'){const want=-Math.min(+G.rate,.005*kg); nL=wr==null?'w':wr<=want*0.6?'ok':wr<0?'w':'b';
+      if(G.obj==='baj'){const want=-nutRate(G,kg); nL=wr==null?'w':wr<=want*0.6?'ok':wr<0?'w':'b';
         nH=`peso ${nf(kg,1)} kg (media 7 días)${tg?` · meta ${nf(tg,1)}`:''} · ${wr==null?'falta historial de 2 semanas':`${wr<0?'baja':'sube'} ${nf(Math.abs(wr),2)} kg/semana (plan ${nf(-want,2)})`}`;
         if(tg&&wr<0) nX=`A este ritmo llega a ${nf(tg,1)} kg en unas ${Math.ceil((kg-tg)/-wr)} semanas. `}
       else {nL=wr!=null&&Math.abs(wr)<=0.15?'ok':'w'; nH=`peso ${nf(kg,1)} kg (media 7 días) · ${wr==null?'falta historial':`${wr>=0?'+':'−'}${nf(Math.abs(wr),2)} kg/semana`}`}}
@@ -4992,6 +4992,12 @@ function nutGuide(d){const N=nutInfo(d), kg=nbKg()||(body&&body.kg>0?+body.kg:nu
    El déficit se concentra en los días de descanso y suaves: no se recorta el día de calidad, LR, test o carrera, su víspera, la semana de la carrera meta,
    ni los días con el estado o el tanque de sueño en rojo. Nunca se come menos que el metabolismo basal. */
 const NUT_OBJ={baj:'Bajar de peso',man:'Mantener',sub:'Subir (masa muscular)'}, NUT_ACT={'1.2':'Sedentaria (oficina, poco movimiento)','1.35':'Ligera (camino o me muevo algo)','1.5':'Activa (trabajo de pie o en movimiento)'};
+// ritmo efectivo (kg/semana): fijo (0,25 o 0,4) o, con fecha objetivo, lo que falta ÷ semanas que quedan; nunca más del 0,5 % del peso por semana
+function nutRate(G,kg){G=G||nutGoal(); kg=kg||nutKg(); const cap=kg?.005*kg:.4;
+  if(G.mode==='date'&&G.tdate&&G.target&&kg){const wk=(dms(G.tdate)-dms(todayKey()))/(7*DAY), need=kg-+G.target; if(need<=0) return 0; if(wk<=0) return cap; return Math.min(Math.max(need/wk,.05),cap)}
+  return Math.min(+G.rate,cap)}
+function nutRateInfo(G,kg){G=G||nutGoal(); kg=kg||nutKg(); if(G.mode!=='date'||!G.tdate||!G.target||!kg) return null; const wk=(dms(G.tdate)-dms(todayKey()))/(7*DAY), need=kg-+G.target, raw=wk>0?need/wk:Infinity, cap=.005*kg;
+  return {wk,need,raw,cap,capped:raw>cap,r:nutRate(G,kg)}}
 function nutGoal(){const S=nutS(); S.goal=S.goal&&typeof S.goal==='object'?S.goal:{}; const G=S.goal; G.obj=G.obj||'man'; G.rate=+G.rate||.25; G.act=+G.act||1.35; G.sex=G.sex||'m'; return G}
 const nutKg=()=>nbKg()||(body&&body.kg>0?+body.kg:null);
 function nutMif(){const G=nutGoal(), kg=nutKg(), cm=body&&+body.cm, age=+G.age; if(!kg||!cm||!age) return null; return Math.round(10*kg+6.25*cm-5*age+(G.sex==='f'?-161:5))}
@@ -5026,7 +5032,7 @@ function nutCutOk(d){const N=nutInfo(d), why=[]; let half=false, hw=[];
   return {ok:!why.length,why,w:why.length?0:half?.5:1,half:half&&!why.length,hw,hardT:N.hardT}}
 // balance de la semana (lunes a domingo): el déficit del ritmo elegido se reparte por peso (día suave 1, víspera de calidad o LR ½, exigente 0),
 // con tope de 700 kcal por día y sin comer nunca menos que el metabolismo basal
-function nutWeek(d){const G=nutGoal(), B=nutBMR(); if(!B) return null; const kg=nutKg(), w0=wkOf(d), r=Math.min(+G.rate,.005*kg), wk=r*7700, D=[];
+function nutWeek(d){const G=nutGoal(), B=nutBMR(); if(!B) return null; const kg=nutKg(), w0=wkOf(d), r=nutRate(G,kg), wk=r*7700, D=[];
   for(let x=w0;x<w0+7*DAY;x+=DAY){const T=nutTrain(x), base=B*G.act, C=nutCutOk(x); D.push({d:x,T,base,tdee:base+T.tot,C})}
   const W=D.reduce((q,x)=>q+x.C.w,0);
   D.forEach(x=>{let adj=0; if(G.obj==='baj'&&!(G.target&&kg<=+G.target)&&x.C.w>0&&W>0) adj=-Math.min(700*x.C.w,wk*x.C.w/W); else if(G.obj==='sub') adj=250;
@@ -5105,16 +5111,18 @@ function nutEnergyHtml(d){const G=nutGoal(), E=nutEnergy(d);
     ${G.obj!=='man'?row(NUT_OBJ[G.obj]+' · hoy',`${E.adj>=0?'+':'−'}${kc(Math.abs(E.adj))} kcal`,E.note):''}
     <tr><td><b>Para comer hoy</b></td><td class="num"><b>≈ ${kc(E.eat)} kcal</b></td><td style="text-align:left;white-space:normal;color:var(--muted);font-size:12px">${G.obj==='man'?'para mantener el peso':''}</td></tr>
   </tbody></table></div>`}
-function nutGoalHtml(){const G=nutGoal(), kg=nutKg(), r=kg?Math.min(+G.rate,.005*kg):+G.rate;
+function nutGoalHtml(){const G=nutGoal(), kg=nutKg(), r=nutRate(G,kg), RI=nutRateInfo(G,kg);
   return `<div class="panel" style="margin-top:16px"><h2>Objetivo</h2><div class="mdesc" style="margin-top:0">Define cuánto comer cada día. Para bajar, el déficit se reparte en los días de descanso y rodaje suave: los días de calidad, LR, test o carrera, su víspera, la semana de tu carrera meta y los días con el estado o el tanque de sueño en rojo se comen completos.</div>
     <div class="gen" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">
       <label>Objetivo<select class="tipo" data-ng="obj">${Object.entries(NUT_OBJ).map(([k,n])=>`<option value="${k}"${G.obj===k?' selected':''}>${n}</option>`).join('')}</select></label>
       ${G.obj==='baj'?`<label>Peso meta (kg)<input class="pace" inputmode="decimal" data-ng="target" value="${G.target?String(G.target).replace('.',','):''}" placeholder="${kg?nf(kg-3,0):''}"></label>
-      <label>Ritmo<select class="tipo" data-ng="rate"><option value="0.25"${+G.rate===.25?' selected':''}>Suave · 0,25 kg por semana</option><option value="0.4"${+G.rate===.4?' selected':''}>Moderado · 0,4 kg por semana</option></select></label>`:''}
+      <label>Ritmo<select class="tipo" data-ng="rate"><option value="0.25"${G.mode!=='date'&&+G.rate===.25?' selected':''}>Suave · 0,25 kg por semana</option><option value="0.4"${G.mode!=='date'&&+G.rate===.4?' selected':''}>Moderado · 0,4 kg por semana</option><option value="date"${G.mode==='date'?' selected':''}>Con fecha objetivo</option></select></label>
+      ${G.mode==='date'?`<label>Fecha objetivo<input type="date" data-ng="tdate" value="${G.tdate||''}" min="${todayKey()}"></label>`:''}`:''}
       <label>Edad<input class="pace" inputmode="numeric" data-ng="age" value="${G.age||''}"></label>
       <label>Sexo<select class="tipo" data-ng="sex"><option value="m"${G.sex==='m'?' selected':''}>Hombre</option><option value="f"${G.sex==='f'?' selected':''}>Mujer</option></select></label>
       <label class="wide">Actividad diaria sin contar el entreno<select class="tipo" data-ng="act">${Object.entries(NUT_ACT).map(([k,n])=>`<option value="${k}"${+G.act===+k?' selected':''}>${n}</option>`).join('')}</select></label></div>
-    ${G.obj==='baj'&&G.target&&kg?`<div class="mdesc">Te faltan ${nf(Math.max(0,kg-G.target),1)} kg: a ${nf(r,2)} kg por semana, unas ${nf(Math.max(0,kg-G.target)/r,0)} semanas. El ritmo nunca pasa del 0,5 % de tu peso por semana.</div>`:''}
+    ${G.obj==='baj'&&RI?`<div class="notice" style="margin-top:8px">${RI.need<=0?`Ya estás en tu meta de ${nf(+G.target,1)} kg.`:RI.wk<=0?'La fecha objetivo ya pasó: elegí otra.':`Te faltan <b>${nf(RI.need,1)} kg</b> en <b>${nf(RI.wk,1)} semanas</b> (hasta el ${dShort.format(new Date(dms(G.tdate)+6*3600000))}): hay que bajar <b>${nf(RI.raw,2)} kg por semana</b>, un déficit promedio de unas ${nf(RI.r*7700/7,0)} kcal por día (se concentra en los días suaves)${(()=>{try{const E=nutEnergy(dms(todayKey())); return E&&E.eat?`; hoy te toca comer ≈ <b>${kc(E.eat)} kcal</b>${E.adj<0?` (−${kc(-E.adj)})`:' (sin recorte hoy)'}`:''}catch(e){return ''}})()}${RI.capped?`. <b class="b">Es más del máximo sano</b> (0,5 % de tu peso, ${nf(RI.cap,2)} kg por semana): la app usa ese tope y llegarías hacia el ${dShort.format(new Date(dms(todayKey())+RI.need/RI.cap*7*DAY+6*3600000))}`:RI.raw>0.4?' (exigente: más que el ritmo moderado)':RI.raw<=0.25?' (llevadero)':''}.`}</div>`
+      :G.obj==='baj'&&G.target&&kg?`<div class="mdesc">Te faltan ${nf(Math.max(0,kg-G.target),1)} kg: a ${nf(r,2)} kg por semana, unas ${nf(Math.max(0,kg-G.target)/r,0)} semanas. El ritmo nunca pasa del 0,5 % de tu peso por semana.</div>`:G.obj==='baj'&&G.mode==='date'?'<div class="mdesc">Escribí el peso meta y la fecha objetivo para calcular el ritmo.</div>':''}
     <div class="mdesc">Es una estimación: el gasto real varía ±10 %. Ajustá con la tendencia de la balanza: si en 3–4 semanas no se mueve como esperabas, cambiá la actividad diaria o el ritmo.</div></div>`}
 /* ---------- lo que comí: texto libre → Claude estima porciones y nutrientes; la app aprende tus comidas habituales ---------- */
 const AIK='runtwin.aikey', AIM='claude-haiku-5-5', NUT_MEALS=['Desayuno','Merienda mañana','Almuerzo','Merienda tarde','Cena','Durante el entreno','Otro'];
@@ -5314,7 +5322,9 @@ function renderNut(){const B=document.getElementById('nutBox'); if(!B) return; c
   try{fhWire(B)}catch(e){console.error(e)}
   B.querySelectorAll('[data-ib]').forEach(e=>e.onchange=()=>{const G=nutGoal(), I={...(G.ib||{})}, k=e.dataset.ib; let v=e.value; if(k!=='d'){v=parseFloat(String(v).replace(',','.')); if(!isFinite(v)||v<=0) v=null}
     if(v==null||v==='') delete I[k]; else I[k]=v; if(Object.keys(I).length) G.ib=I; else delete G.ib; save(); renderNut()});
-  B.querySelectorAll('[data-ng]').forEach(e=>e.onchange=()=>{const G=nutGoal(), k=e.dataset.ng; let v=e.value; if(['target','age','rate','act'].includes(k)){v=parseFloat(String(v).replace(',','.')); if(!isFinite(v)||v<=0) v=null}
+  B.querySelectorAll('[data-ng]').forEach(e=>e.onchange=()=>{const G=nutGoal(), k=e.dataset.ng; let v=e.value; if(k==='rate'){if(v==='date'){G.mode='date'; save(); renderNut(); return} delete G.mode}
+      if(k==='tdate'){if(/^\d{4}-\d{2}-\d{2}$/.test(v)) G.tdate=v; else delete G.tdate; save(); renderNut(); return}
+      if(['target','age','rate','act'].includes(k)){v=parseFloat(String(v).replace(',','.')); if(!isFinite(v)||v<=0) v=null}
     if(v==null) delete G[k]; else G[k]=v; save(); renderNut()});
   B.querySelectorAll('[data-nres]').forEach(e=>e.onchange=()=>{const k=e.dataset.nres; S.res=e.checked?[...new Set(S.res.concat(k))]:S.res.filter(x=>x!==k); save(); renderNut()})}
 // cada cambio hecho desde el calendario redibuja también Planeado vs ejecutado, para ver al momento cómo queda la distribución
